@@ -1,0 +1,37 @@
+{
+  "name": "modelguide",
+  "version": "1.0.0",
+  "description": "AI-powered CLI tool that captures screenshots and provides step-by-step task guidance using multiple AI models",
+  "main": "index.js",
+  "bin": {
+    "modelguide": "./bin/modelguide.js"
+  },
+  "scripts": {
+    "test": "node test/test.js"
+  },
+  "keywords": [
+    "ai",
+    "cli",
+    "screenshot",
+    "guidance",
+    "openai",
+    "anthropic",
+    "ollama"
+  ],
+  "author": "Anirudh Yadav",
+  "license": "MIT",
+  "dependencies": {
+    "axios": "^1.6.0",
+    "chalk": "^5.3.0",
+    "commander": "^11.1.0",
+    "dotenv": "^16.3.1",
+    "inquirer": "^8.2.7",
+    "ora": "^8.0.1",
+    "say": "^0.16.0",
+    "screenshot-desktop": "^1.12.7",
+    "sharp": "^0.33.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

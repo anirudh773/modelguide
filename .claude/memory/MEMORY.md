@@ -1,0 +1,1 @@
+- [ModelGuide CLI project](project_modelguide.md) — Node.js CLI at ~/Desktop/cliTool: screenshot capture + multi-model AI guidance loop
