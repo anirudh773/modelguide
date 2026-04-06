@@ -431,23 +431,6 @@ program
     }
   });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// modelguide remove-project <name>  — delete a saved project
-// ─────────────────────────────────────────────────────────────────────────────
-
-program
-  .command('remove-project <name>')
-  .description('Remove a saved project from the list')
-  .action(async (name) => {
-    await loadCLIDeps();
-    try {
-      config.removeProject(name);
-      console.log(chalk.green(`✔ Project "${name}" removed`));
-    } catch (err) {
-      console.error(chalk.red(err.message));
-      process.exit(1);
-    }
-  });
 
 // ─────────────────────────────────────────────────────────────────────────────
 // modelguide ask "<prompt>"   — send a prompt to Claude Code in the project
