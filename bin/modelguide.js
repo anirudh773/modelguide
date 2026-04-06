@@ -18,6 +18,7 @@ const { startGuidanceLoop } = require('../lib/agent');
 const { readHistory } = require('../lib/logger');
 const speaker = require('../lib/speaker');
 const { runPrompt, runSequence, openProject } = require('../lib/claudecode');
+const { startWhatsApp } = require('../lib/whatsapp');
 
 // Chalk and ora are ESM-only in v5/v8; dynamic import them.
 let chalk, ora;
@@ -541,6 +542,69 @@ program
 
     console.log('');
     console.log(chalk.green(`✔ All ${prompts.length} tasks complete`));
+  });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// modelguide whatsapp  — start WhatsApp listener
+// ─────────────────────────────────────────────────────────────────────────────
+
+program
+  .command('whatsapp')
+  .description('Connect WhatsApp and listen for commands')
+  .option('-t, --trust <numbers>', 'Comma-separated trusted phone numbers with country code (e.g. 911234567890,1234567890). Leave empty to accept all.')
+  .action(async (opts) => {
+    await loadCLIDeps();
+
+    const trustedNumbers = opts.trust
+      ? opts.trust.split(',').map(n => n.trim())
+      : [];
+
+    console.log('');
+    console.log(chalk.bold('ModelGuide — WhatsApp Mode'));
+    console.log(chalk.dim('─'.repeat(50)));
+
+    if (trustedNumbers.length > 0) {
+      console.log(`Trusted numbers: ${chalk.cyan(trustedNumbers.join(', '))}`);
+    } else {
+      console.log(chalk.yellow('⚠ No trust filter set — responding to all messages.'));
+      console.log(chalk.dim('  Use --trust <number> to restrict who can send commands.'));
+    }
+
+    console.log('');
+    console.log('Scan the QR code below with WhatsApp on your phone:');
+    console.log(chalk.dim('  WhatsApp → Linked Devices → Link a Device'));
+    console.log('');
+
+    startWhatsApp({
+      trustedNumbers,
+
+      onReady() {
+        console.log('');
+        console.log(chalk.green('✔ WhatsApp connected! Listening for commands…'));
+        console.log('');
+        console.log('Available commands (send from WhatsApp):');
+        console.log(chalk.cyan('  projects') + '        — list saved projects');
+        console.log(chalk.cyan('  project') + '         — show active project');
+        console.log(chalk.cyan('  go <name>') + '       — switch project');
+        console.log(chalk.cyan('  open <path>') + '     — add new project');
+        console.log(chalk.cyan('  ask <prompt>') + '    — run Claude Code');
+        console.log(chalk.cyan('  help') + '            — show commands in WhatsApp');
+        console.log('');
+        console.log(chalk.dim('Press Ctrl-C to stop.'));
+      },
+
+      onMessage({ from, text }) {
+        const number = from.replace('@c.us', '');
+        console.log(`${chalk.dim(new Date().toLocaleTimeString())} ${chalk.cyan(number)}: ${text.slice(0, 80)}`);
+      },
+    });
+
+    // Keep process alive
+    process.on('SIGINT', () => {
+      console.log('');
+      console.log(chalk.yellow('WhatsApp listener stopped.'));
+      process.exit(0);
+    });
   });
 
 // ─────────────────────────────────────────────────────────────────────────────
