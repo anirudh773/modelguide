@@ -17,6 +17,7 @@ const { listProviders, createModel } = require('../lib/models');
 const { startGuidanceLoop } = require('../lib/agent');
 const { readHistory } = require('../lib/logger');
 const speaker = require('../lib/speaker');
+const { runPrompt, runSequence, openProject } = require('../lib/claudecode');
 
 // Chalk and ora are ESM-only in v5/v8; dynamic import them.
 let chalk, ora;
@@ -326,6 +327,160 @@ program
       }
     }
     console.log('');
+  });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// modelguide open <path>   — set active project
+// ─────────────────────────────────────────────────────────────────────────────
+
+program
+  .command('open [path]')
+  .description('Set the active project directory (defaults to current directory)')
+  .option('--launch', 'Also open the project in VS Code / Finder')
+  .action(async (projectPath, opts) => {
+    await loadCLIDeps();
+    const fs = require('fs');
+    const resolvedPath = require('path').resolve(projectPath || process.cwd());
+
+    if (!fs.existsSync(resolvedPath)) {
+      console.error(chalk.red(`Path does not exist: ${resolvedPath}`));
+      process.exit(1);
+    }
+
+    config.setProject(resolvedPath);
+    console.log(chalk.green(`✔ Active project set to: ${resolvedPath}`));
+
+    if (opts.launch) {
+      openProject(resolvedPath);
+      console.log(chalk.dim('Opening in editor…'));
+    }
+  });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// modelguide project   — show active project
+// ─────────────────────────────────────────────────────────────────────────────
+
+program
+  .command('project')
+  .description('Show the currently active project directory')
+  .action(async () => {
+    await loadCLIDeps();
+    const p = config.getProject();
+    if (!p) {
+      console.log(chalk.yellow('No project set. Run: modelguide open <path>'));
+    } else {
+      console.log(`Active project: ${chalk.cyan(p)}`);
+    }
+  });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// modelguide ask "<prompt>"   — send a prompt to Claude Code in the project
+// ─────────────────────────────────────────────────────────────────────────────
+
+program
+  .command('ask <prompt>')
+  .description('Send a prompt to Claude Code inside the active project')
+  .option('-p, --project <path>', 'Project path (overrides saved active project)')
+  .option('--yes',                'Auto-approve all Claude Code actions (--dangerously-skip-permissions)')
+  .action(async (prompt, opts) => {
+    await loadCLIDeps();
+
+    const projectPath = opts.project
+      ? require('path').resolve(opts.project)
+      : config.getProject();
+
+    if (!projectPath) {
+      console.error(chalk.red('No project set. Run: modelguide open <path>'));
+      process.exit(1);
+    }
+
+    console.log('');
+    console.log(`${chalk.bold('Project')} : ${chalk.cyan(projectPath)}`);
+    console.log(`${chalk.bold('Prompt')}  : ${prompt}`);
+    console.log(chalk.dim('─'.repeat(50)));
+
+    const spinner = ora('Claude Code is thinking…').start();
+
+    try {
+      await runPrompt(prompt, projectPath, {
+        skipPermissions: opts.yes || false,
+        onData(text) {
+          spinner.stop();
+          process.stdout.write(text);
+        },
+        onError(text) {
+          spinner.stop();
+          process.stderr.write(chalk.dim(text));
+        },
+      });
+      console.log('');
+      console.log(chalk.green('✔ Done'));
+    } catch (err) {
+      spinner.fail(chalk.red(err.message));
+      process.exit(1);
+    }
+  });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// modelguide run-tasks <file.json>  — run a sequence of prompts from a JSON file
+// ─────────────────────────────────────────────────────────────────────────────
+
+program
+  .command('run-tasks <file>')
+  .description('Run a sequence of Claude Code prompts from a JSON file')
+  .option('-p, --project <path>', 'Project path (overrides saved active project)')
+  .option('--yes',                'Auto-approve all Claude Code actions')
+  .action(async (file, opts) => {
+    await loadCLIDeps();
+    const fs   = require('fs');
+    const path = require('path');
+
+    const projectPath = opts.project
+      ? path.resolve(opts.project)
+      : config.getProject();
+
+    if (!projectPath) {
+      console.error(chalk.red('No project set. Run: modelguide open <path>'));
+      process.exit(1);
+    }
+
+    const filePath = path.resolve(file);
+    if (!fs.existsSync(filePath)) {
+      console.error(chalk.red(`File not found: ${filePath}`));
+      process.exit(1);
+    }
+
+    let prompts;
+    try {
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      prompts = Array.isArray(raw) ? raw : raw.prompts;
+      if (!Array.isArray(prompts)) throw new Error('Expected an array of prompts');
+    } catch (err) {
+      console.error(chalk.red(`Invalid tasks file: ${err.message}`));
+      process.exit(1);
+    }
+
+    console.log('');
+    console.log(`${chalk.bold('Project')} : ${chalk.cyan(projectPath)}`);
+    console.log(`${chalk.bold('Tasks')}   : ${prompts.length}`);
+    console.log(chalk.dim('─'.repeat(50)));
+
+    await runSequence(
+      prompts,
+      projectPath,
+      {
+        skipPermissions: opts.yes || false,
+        onData: (text) => process.stdout.write(text),
+        onError: (text) => process.stderr.write(chalk.dim(text)),
+      },
+      ({ index, total, prompt }) => {
+        console.log('');
+        console.log(chalk.bold.blue(`── Task ${index}/${total}: ${prompt.slice(0, 60)}${prompt.length > 60 ? '…' : ''}`));
+      }
+    );
+
+    console.log('');
+    console.log(chalk.green(`✔ All ${prompts.length} tasks complete`));
   });
 
 // ─────────────────────────────────────────────────────────────────────────────
