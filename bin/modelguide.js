@@ -330,46 +330,122 @@ program
   });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// modelguide open <path>   — set active project
+// modelguide open [path] [--name <name>]  — save & activate a project
 // ─────────────────────────────────────────────────────────────────────────────
 
 program
   .command('open [path]')
-  .description('Set the active project directory (defaults to current directory)')
-  .option('--launch', 'Also open the project in VS Code / Finder')
+  .description('Save and set the active project (defaults to current directory)')
+  .option('-n, --name <name>', 'Friendly name for this project (defaults to folder name)')
+  .option('--launch',          'Also open in VS Code / Finder')
   .action(async (projectPath, opts) => {
     await loadCLIDeps();
-    const fs = require('fs');
-    const resolvedPath = require('path').resolve(projectPath || process.cwd());
+    const fs   = require('fs');
+    const path = require('path');
+    const resolvedPath = path.resolve(projectPath || process.cwd());
 
     if (!fs.existsSync(resolvedPath)) {
       console.error(chalk.red(`Path does not exist: ${resolvedPath}`));
       process.exit(1);
     }
 
-    config.setProject(resolvedPath);
-    console.log(chalk.green(`✔ Active project set to: ${resolvedPath}`));
+    const name = config.saveProject(resolvedPath, opts.name);
+    console.log(chalk.green(`✔ Project "${name}" saved and set as active`));
+    console.log(chalk.dim(`  Path: ${resolvedPath}`));
 
     if (opts.launch) {
       openProject(resolvedPath);
-      console.log(chalk.dim('Opening in editor…'));
+      console.log(chalk.dim('  Opening in editor…'));
     }
   });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// modelguide project   — show active project
+// modelguide go <name>  — switch active project by name
+// ─────────────────────────────────────────────────────────────────────────────
+
+program
+  .command('go <name>')
+  .description('Switch to a saved project by name')
+  .action(async (name) => {
+    await loadCLIDeps();
+
+    // Fuzzy-ish match: try exact, then case-insensitive prefix
+    let projectPath = config.goToProject(name);
+    if (!projectPath) {
+      const all = config.listProjects();
+      const match = all.find(p => p.name.toLowerCase().startsWith(name.toLowerCase()));
+      if (match) projectPath = config.goToProject(match.name);
+    }
+
+    if (!projectPath) {
+      console.error(chalk.red(`Project "${name}" not found.`));
+      console.log(chalk.dim('Run: modelguide projects  — to see all saved projects'));
+      process.exit(1);
+    }
+
+    console.log(chalk.green(`✔ Switched to "${config.getProjectName()}"`));
+    console.log(chalk.dim(`  Path: ${projectPath}`));
+  });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// modelguide projects  — list all saved projects
+// ─────────────────────────────────────────────────────────────────────────────
+
+program
+  .command('projects')
+  .description('List all saved projects')
+  .action(async () => {
+    await loadCLIDeps();
+    const projects = config.listProjects();
+
+    if (projects.length === 0) {
+      console.log(chalk.yellow('No projects saved yet. Run: modelguide open <path>'));
+      return;
+    }
+
+    console.log('');
+    for (const p of projects) {
+      const active = p.active ? chalk.green(' ● active') : chalk.dim(' ○');
+      console.log(`  ${chalk.bold(p.name)}${active}`);
+      console.log(chalk.dim(`    ${p.path}`));
+    }
+    console.log('');
+    console.log(chalk.dim('Switch with: modelguide go <name>'));
+  });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// modelguide project  — show current active project
 // ─────────────────────────────────────────────────────────────────────────────
 
 program
   .command('project')
-  .description('Show the currently active project directory')
+  .description('Show the currently active project')
   .action(async () => {
     await loadCLIDeps();
-    const p = config.getProject();
+    const p    = config.getProject();
+    const name = config.getProjectName();
     if (!p) {
-      console.log(chalk.yellow('No project set. Run: modelguide open <path>'));
+      console.log(chalk.yellow('No active project. Run: modelguide open <path>'));
     } else {
-      console.log(`Active project: ${chalk.cyan(p)}`);
+      console.log(`${chalk.bold(name || 'Active project')}: ${chalk.cyan(p)}`);
+    }
+  });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// modelguide remove-project <name>  — delete a saved project
+// ─────────────────────────────────────────────────────────────────────────────
+
+program
+  .command('remove-project <name>')
+  .description('Remove a saved project from the list')
+  .action(async (name) => {
+    await loadCLIDeps();
+    try {
+      config.removeProject(name);
+      console.log(chalk.green(`✔ Project "${name}" removed`));
+    } catch (err) {
+      console.error(chalk.red(err.message));
+      process.exit(1);
     }
   });
 
@@ -394,8 +470,9 @@ program
       process.exit(1);
     }
 
+    const projectName = config.getProjectName() || require('path').basename(projectPath);
     console.log('');
-    console.log(`${chalk.bold('Project')} : ${chalk.cyan(projectPath)}`);
+    console.log(`${chalk.bold('Project')} : ${chalk.cyan(projectName)} ${chalk.dim(`(${projectPath})`)}`);
     console.log(`${chalk.bold('Prompt')}  : ${prompt}`);
     console.log(chalk.dim('─'.repeat(50)));
 
