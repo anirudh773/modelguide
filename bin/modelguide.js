@@ -18,7 +18,8 @@ const { startGuidanceLoop } = require('../lib/agent');
 const { readHistory } = require('../lib/logger');
 const speaker = require('../lib/speaker');
 const { runPrompt, runSequence, openProject } = require('../lib/claudecode');
-const { startWhatsApp } = require('../lib/whatsapp');
+const { startWhatsApp }   = require('../lib/whatsapp');
+const { startCollabLoop } = require('../lib/loop');
 
 // Chalk and ora are ESM-only in v5/v8; dynamic import them.
 let chalk, ora;
@@ -542,6 +543,113 @@ program
 
     console.log('');
     console.log(chalk.green(`✔ All ${prompts.length} tasks complete`));
+  });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// modelguide collab  — infinite AI ↔ Claude Code loop
+// ─────────────────────────────────────────────────────────────────────────────
+
+program
+  .command('collab')
+  .description('Start infinite loop: ModelGuide AI orchestrates Claude Code toward a goal')
+  .requiredOption('-p, --problem <statement>', 'The problem statement / goal to work toward')
+  .option('-f, --folder <path>',   'Project folder (created if it does not exist). Defaults to active project.')
+  .option('-m, --model <name>',    'Orchestrator model to use (defaults to configured default)')
+  .action(async (opts) => {
+    await loadCLIDeps();
+    const fs   = require('fs');
+    const path = require('path');
+
+    // ── Resolve project folder ───────────────────────────────────────────────
+    let projectPath;
+    if (opts.folder) {
+      projectPath = path.resolve(opts.folder);
+      if (!fs.existsSync(projectPath)) {
+        fs.mkdirSync(projectPath, { recursive: true });
+        console.log(chalk.dim(`Created folder: ${projectPath}`));
+      }
+    } else {
+      projectPath = config.getProject();
+      if (!projectPath) {
+        console.error(chalk.red('No folder set. Use --folder <path> or run: modelguide open <path>'));
+        process.exit(1);
+      }
+    }
+
+    // ── Resolve orchestrator model ───────────────────────────────────────────
+    let modelConfig;
+    if (opts.model) {
+      modelConfig = config.getModel(opts.model);
+      if (!modelConfig) {
+        console.error(chalk.red(`Model "${opts.model}" not found.`));
+        process.exit(1);
+      }
+    } else {
+      modelConfig = config.getDefaultModel();
+      if (!modelConfig) {
+        console.error(chalk.red('No default model. Run: modelguide add-model'));
+        process.exit(1);
+      }
+    }
+
+    // Save folder as active project
+    config.saveProject(projectPath);
+
+    console.log('');
+    console.log(chalk.bold.magenta('⚡ ModelGuide Collab Mode'));
+    console.log(chalk.dim('─'.repeat(60)));
+    console.log(`${chalk.cyan('Orchestrator')} : ${modelConfig.model} (${modelConfig.provider})`);
+    console.log(`${chalk.cyan('Executor')}     : Claude Code`);
+    console.log(`${chalk.cyan('Folder')}       : ${projectPath}`);
+    console.log(`${chalk.cyan('Problem')}      : ${opts.problem}`);
+    console.log(chalk.dim('─'.repeat(60)));
+    console.log(chalk.dim('Press Ctrl-C to stop the loop at any time.'));
+    console.log('');
+
+    const controller = startCollabLoop({
+      modelConfig,
+      problem:     opts.problem,
+      projectPath,
+
+      onIteration({ iteration, instruction, output }) {
+        console.log('');
+        console.log(chalk.bold.magenta(`── Iteration ${iteration} ${'─'.repeat(45)}`));
+        console.log('');
+        console.log(chalk.bold.cyan('🧠 Orchestrator → Claude Code:'));
+        console.log(chalk.white(instruction));
+        console.log('');
+        console.log(chalk.bold.green('⚡ Claude Code → Orchestrator:'));
+        // Show last 40 lines of output to keep terminal clean
+        const lines = output.trim().split('\n');
+        const preview = lines.slice(-40).join('\n');
+        console.log(chalk.dim(preview));
+        console.log('');
+        console.log(chalk.dim(`Completed iteration ${iteration}. Starting next…`));
+      },
+
+      onStop({ reason, iteration }) {
+        console.log('');
+        if (reason === 'goal_complete') {
+          console.log(chalk.green.bold('🎉 Goal complete! Orchestrator decided the problem is solved.'));
+        } else {
+          console.log(chalk.yellow(`Loop stopped after ${iteration} iteration(s).`));
+        }
+      },
+
+      onError({ phase, iteration, error }) {
+        console.log(chalk.red(`\n[Iteration ${iteration}] Error in ${phase}: ${error}`));
+        console.log(chalk.dim('Retrying in 3 seconds…'));
+      },
+    });
+
+    // Ctrl-C stops cleanly
+    process.on('SIGINT', () => {
+      console.log('');
+      console.log(chalk.yellow('Stopping loop…'));
+      controller.stop();
+    });
+
+    await controller.promise;
   });
 
 // ─────────────────────────────────────────────────────────────────────────────
